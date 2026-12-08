@@ -1,0 +1,348 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Auth ─────────────────────────────
+
+enum Role {
+  ADMIN
+  AGENT
+}
+
+model User {
+  id                  String    @id @default(cuid())
+  email               String    @unique
+  name                String
+  passwordHash        String
+  role                Role      @default(AGENT)
+  active              Boolean   @default(true)
+  failedLoginCount    Int       @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  sessions            Session[]
+  assignedChats       Conversation[] @relation("AssignedAgent")
+  sentMessages        Message[]      @relation("SentBy")
+  campaigns           Campaign[]
+  auditLogs           AuditLog[]
+}
+
+model Session {
+  id         String   @id // sha256 of the cookie token, never the raw token
+  userId     String
+  csrfToken  String
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+  expiresAt  DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  details   Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+}
+
+// ─────────────────────────── Settings ───────────────────────────
+
+/// Singleton row (id = 1). Secrets are AES-256-GCM encrypted with ENCRYPTION_KEY.
+model AppSetting {
+  id                   Int      @id @default(1)
+  wabaId               String?
+  graphApiVersion      String   @default("v23.0")
+  accessTokenEnc       String?
+  appSecretEnc         String?
+  verifyToken          String?
+  /// Price table for cost estimates: { "default": {"MARKETING":0.06,...}, "91": {...} }
+  pricing              Json?
+  pricingCurrency      String   @default("USD")
+  updatedAt            DateTime @updatedAt
+}
+
+model PhoneNumber {
+  id                String   @id @default(cuid())
+  phoneNumberId     String   @unique // Meta phone_number_id
+  displayNumber     String
+  verifiedName      String?
+  qualityRating     String?
+  /// Meta messaging limit tier, e.g. TIER_1K, TIER_10K, TIER_100K, TIER_UNLIMITED
+  messagingTier     String?
+  /// Throughput cap used by the send queue (messages per second)
+  sendRatePerSec    Int      @default(20)
+  label             String?
+  active            Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  conversations Conversation[]
+  messages      Message[]
+  campaigns     Campaign[]
+}
+
+// ─────────────────────────── Contacts ───────────────────────────
+
+enum OptInStatus {
+  UNKNOWN
+  OPTED_IN
+  OPTED_OUT
+}
+
+model Contact {
+  id            String      @id @default(cuid())
+  phone         String      @unique // E.164 without spaces, e.g. +14155550123
+  waId          String?     // wa_id as reported by Meta (digits only)
+  name          String?
+  profileName   String?     // WhatsApp profile name from inbound messages
+  email         String?
+  fields        Json        @default("{}") // custom fields from CSV import
+  optInStatus   OptInStatus @default(UNKNOWN)
+  optInSource   String?
+  optInAt       DateTime?
+  optedOutAt    DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  tags          ContactTag[]
+  conversations Conversation[]
+  campaignRecipients CampaignRecipient[]
+
+  @@index([optInStatus])
+  @@index([waId])
+}
+
+model Tag {
+  id        String       @id @default(cuid())
+  name      String       @unique
+  color     String?
+  createdAt DateTime     @default(now())
+  contacts  ContactTag[]
+}
+
+model ContactTag {
+  contactId String
+  tagId     String
+  contact   Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  tag       Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([contactId, tagId])
+  @@index([tagId])
+}
+
+// ─────────────────────────── Templates ──────────────────────────
+
+model Template {
+  id              String   @id @default(cuid())
+  metaId          String   @unique
+  name            String
+  language        String
+  category        String   // MARKETING | UTILITY | AUTHENTICATION
+  status          String   // APPROVED | PENDING | REJECTED | PAUSED | DISABLED
+  parameterFormat String   @default("POSITIONAL") // POSITIONAL | NAMED
+  components      Json
+  syncedAt        DateTime @default(now())
+
+  campaigns Campaign[]
+
+  @@unique([name, language])
+}
+
+// ─────────────────────────── Inbox ──────────────────────────────
+
+model Conversation {
+  id              String    @id @default(cuid())
+  contactId       String
+  phoneNumberId   String    // FK to PhoneNumber.id
+  assignedToId    String?
+  unreadCount     Int       @default(0)
+  lastMessageAt   DateTime?
+  lastMessagePreview String?
+  /// Last time the customer wrote to us: opens the 24-hour free-form window.
+  lastInboundAt   DateTime?
+  archived        Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  contact     Contact     @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  phoneNumber PhoneNumber @relation(fields: [phoneNumberId], references: [id])
+  assignedTo  User?       @relation("AssignedAgent", fields: [assignedToId], references: [id], onDelete: SetNull)
+  messages    Message[]
+
+  @@unique([contactId, phoneNumberId])
+  @@index([phoneNumberId, lastMessageAt])
+  @@index([assignedToId])
+}
+
+enum Direction {
+  INBOUND
+  OUTBOUND
+}
+
+enum MessageStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  RECEIVED
+}
+
+model Message {
+  id             String        @id @default(cuid())
+  conversationId String
+  phoneNumberId  String        // FK to PhoneNumber.id
+  direction      Direction
+  wamid          String?       @unique // Meta message id: idempotency key
+  type           String        // text | image | document | audio | video | sticker | template | location | contacts | interactive | reaction | unsupported
+  body           String?
+  /// Raw-ish payload: template params, interactive data, location, etc.
+  payload        Json?
+  mediaId        String?
+  status         MessageStatus @default(QUEUED)
+  errorCode      Int?
+  errorMessage   String?
+  sentById       String?
+  campaignId     String?
+  replyToWamid   String?
+  timestamp      DateTime      @default(now())
+  statusUpdatedAt DateTime?
+  createdAt      DateTime      @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  phoneNumber  PhoneNumber  @relation(fields: [phoneNumberId], references: [id])
+  media        Media?       @relation(fields: [mediaId], references: [id], onDelete: SetNull)
+  sentBy       User?        @relation("SentBy", fields: [sentById], references: [id], onDelete: SetNull)
+  campaign     Campaign?    @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  campaignRecipient CampaignRecipient?
+
+  @@index([conversationId, timestamp])
+  @@index([campaignId, status])
+}
+
+model MessageStatusEvent {
+  id        String   @id @default(cuid())
+  wamid     String
+  status    String
+  timestamp DateTime
+  errors    Json?
+  pricing   Json?
+  createdAt DateTime @default(now())
+
+  @@unique([wamid, status])
+  @@index([wamid])
+}
+
+model Media {
+  id          String    @id @default(cuid())
+  metaMediaId String?
+  storagePath String?   // relative to MEDIA_DIR; null until downloaded
+  mimeType    String
+  fileName    String?
+  sizeBytes   Int?
+  sha256      String?
+  downloadError String?
+  createdAt   DateTime  @default(now())
+
+  messages Message[]
+
+  @@index([metaMediaId])
+}
+
+model WebhookEvent {
+  id          String    @id @default(cuid())
+  payload     Json
+  processedAt DateTime?
+  error       String?
+  createdAt   DateTime  @default(now())
+
+  @@index([processedAt])
+}
+
+// ─────────────────────────── Campaigns ──────────────────────────
+
+enum CampaignState {
+  DRAFT
+  SCHEDULED
+  RUNNING
+  PAUSED
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+model Campaign {
+  id              String        @id @default(cuid())
+  name            String
+  phoneNumberId   String
+  templateId      String
+  /// { tagIds: string[], tagMode: "any" | "all" } – empty tagIds = all opted-in contacts
+  audience        Json
+  /// { body: [{source:"field"|"static", value:string, fallback?:string}], header: [...], headerMedia?: {link}, buttons: [...] }
+  variableMapping Json
+  state           CampaignState @default(DRAFT)
+  scheduledAt     DateTime?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  estimatedCost   Float?
+  totalRecipients Int           @default(0)
+  createdById     String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  phoneNumber PhoneNumber @relation(fields: [phoneNumberId], references: [id])
+  template    Template    @relation(fields: [templateId], references: [id])
+  createdBy   User?       @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  recipients  CampaignRecipient[]
+  messages    Message[]
+
+  @@index([state, scheduledAt])
+}
+
+enum RecipientState {
+  PENDING
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  SKIPPED
+}
+
+model CampaignRecipient {
+  id          String         @id @default(cuid())
+  campaignId  String
+  contactId   String
+  state       RecipientState @default(PENDING)
+  messageId   String?        @unique
+  attempts    Int            @default(0)
+  errorCode   Int?
+  errorMessage String?
+  updatedAt   DateTime       @updatedAt
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contact  Contact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  message  Message? @relation(fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@unique([campaignId, contactId])
+  @@index([campaignId, state])
+}
