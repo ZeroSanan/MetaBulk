@@ -19,3 +19,8 @@ export function parse<T extends ZodTypeAny>(schema: T, data: unknown): z.infer<T
 export function notFound(reply: FastifyReply, what = 'Not found') {
   return reply.code(404).send({ error: what });
 }
+
+/** Query strings: treat `?foo=` as absent so optional enums/filters validate. */
+export function cleanQuery(q: unknown): Record<string, unknown> {
+  return Object.fromEntries(Object.entries((q ?? {}) as Record<string, unknown>).filter(([, v]) => v !== '' && v !== undefined));
+}

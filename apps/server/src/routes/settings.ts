@@ -4,7 +4,7 @@ import { prisma } from '../lib/prisma.js';
 import { requireAdmin } from '../plugins/auth.js';
 import { encrypt, decrypt, mask, randomToken } from '../lib/crypto.js';
 import { getSettingsRow, invalidateSettingsCache } from '../lib/settings.js';
-import { listPhoneNumbers, MetaApiError } from '../lib/meta.js';
+import { graph, listPhoneNumbers, MetaApiError } from '../lib/meta.js';
 import { parse, HttpError } from '../lib/http.js';
 import { audit } from '../lib/audit.js';
 import { config } from '../config.js';
@@ -73,6 +73,21 @@ export default async function settingsRoutes(app: FastifyInstance) {
     try {
       const numbers = await listPhoneNumbers(row.wabaId);
       return { ok: true, numbers: numbers.map((n) => ({ id: n.id, display: n.display_phone_number, name: n.verified_name })) };
+    } catch (err) {
+      if (err instanceof MetaApiError) return { ok: false, error: `${err.code ?? err.httpStatus}: ${err.message}` };
+      throw err;
+    }
+  });
+
+  /** Subscribes this Meta app to the WABA's webhooks (required once per WABA, otherwise no messages arrive). */
+  app.post('/api/settings/subscribe-app', { preHandler: requireAdmin }, async (req) => {
+    const row = await getSettingsRow();
+    if (!row.wabaId) throw new HttpError(400, 'Set the WABA ID first');
+    try {
+      await graph(`${row.wabaId}/subscribed_apps`, { method: 'POST' });
+      const list = await graph<{ data: any[] }>(`${row.wabaId}/subscribed_apps`);
+      await audit(req, 'settings.subscribe_app');
+      return { ok: true, apps: list.data.map((a) => a.whatsapp_business_api_data?.name ?? a.name ?? a.id) };
     } catch (err) {
       if (err instanceof MetaApiError) return { ok: false, error: `${err.code ?? err.httpStatus}: ${err.message}` };
       throw err;

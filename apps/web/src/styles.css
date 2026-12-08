@@ -194,3 +194,5 @@ audio { max-width: 280px; }
   .chat-list { width: 300px; }
   .grid2, .split, .tpl-form, .grid4 { grid-template-columns: 1fr; }
 }
+label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); margin: 0 12px 0 0; cursor: pointer; }
+label.check input { width: auto; }

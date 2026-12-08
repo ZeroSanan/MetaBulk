@@ -5,7 +5,7 @@ import { prisma } from '../lib/prisma.js';
 import { publish } from '../lib/events.js';
 import { markAsRead } from '../lib/meta.js';
 import { toE164 } from '../lib/phone.js';
-import { parse, HttpError } from '../lib/http.js';
+import { parse, HttpError, cleanQuery } from '../lib/http.js';
 import { WINDOW_MS, windowOpen, getOrCreateConversation } from '../services/messages.js';
 import { sendInConversation, SendError } from '../services/outbound.js';
 
@@ -89,7 +89,7 @@ export default async function conversationRoutes(app: FastifyInstance) {
         cursor: z.string().optional(),
         limit: z.coerce.number().int().min(1).max(100).default(40),
       }),
-      req.query,
+      cleanQuery(req.query),
     );
     const where: Prisma.ConversationWhereInput = { archived: q.archived, lastMessageAt: { not: null } };
     if (q.phoneNumberId) where.phoneNumberId = q.phoneNumberId;
@@ -128,7 +128,7 @@ export default async function conversationRoutes(app: FastifyInstance) {
 
   app.get('/api/conversations/:id/messages', async (req) => {
     const { id } = req.params as { id: string };
-    const q = parse(z.object({ before: z.string().optional(), limit: z.coerce.number().int().min(1).max(200).default(50) }), req.query);
+    const q = parse(z.object({ before: z.string().optional(), limit: z.coerce.number().int().min(1).max(200).default(50) }), cleanQuery(req.query));
     const rows = await prisma.message.findMany({
       where: { conversationId: id },
       include: messageInclude,

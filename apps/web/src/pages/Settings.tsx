@@ -51,6 +51,12 @@ function MetaSettings() {
     onError: (e) => setMsg({ ok: false, text: (e as Error).message }),
   });
 
+  const subscribe = useMutation({
+    mutationFn: () => post<{ ok: boolean; error?: string; apps?: string[] }>('/api/settings/subscribe-app'),
+    onSuccess: (r) => setMsg(r.ok ? { ok: true, text: `App subscribed to WABA webhooks. Subscribed apps: ${r.apps!.join(', ')}` } : { ok: false, text: r.error! }),
+    onError: (e) => setMsg({ ok: false, text: (e as Error).message }),
+  });
+
   if (!s.data) return <div className="card">Loading…</div>;
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -87,6 +93,7 @@ function MetaSettings() {
       <div className="actions">
         <button className="primary" disabled={save.isPending}>Save</button>
         <button type="button" onClick={() => test.mutate()} disabled={test.isPending}>Test connection</button>
+        <button type="button" onClick={() => subscribe.mutate()} disabled={subscribe.isPending} title="POST /{waba-id}/subscribed_apps">Subscribe app to WABA</button>
       </div>
       <p className="muted small">Secrets are encrypted at rest (AES-256-GCM) and never sent back to the browser.</p>
     </form>
