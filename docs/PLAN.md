@@ -1,5 +1,8 @@
 # MetaBulk — Build Plan
 
+**Decisions (confirmed):** Docker Compose deployment · Fastify · SSE for live updates · media on local VPS disk.
+A separate `packages/shared` was dropped: the two apps share only a few types, kept in `apps/web/src/types.ts`.
+
 Self-hosted WhatsApp bulk messaging + shared inbox on Meta's WhatsApp Business Cloud API.
 
 ## Monorepo layout
@@ -8,11 +11,9 @@ Self-hosted WhatsApp bulk messaging + shared inbox on Meta's WhatsApp Business C
 apps/
   server/        Node.js + TypeScript API, webhook, workers (Prisma, BullMQ)
   web/           React + Vite + TypeScript SPA (inbox, campaigns, contacts, settings)
-packages/
-  shared/        Shared TS types/zod schemas (API contracts, enums)
 deploy/
-  nginx/         Nginx site config (reverse proxy, SSE/WebSocket, webhook)
-  docker/        Dockerfiles + docker-compose.yml (or PM2 ecosystem file)
+  nginx/         Nginx site config (reverse proxy, SSE, webhook)
+Dockerfile, docker-compose.yml
 docs/
 ```
 
