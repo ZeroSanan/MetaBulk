@@ -226,6 +226,46 @@ docker compose up -d --build               # migrations run automatically
 # Add another admin/agent: Settings → Team (or re-run the seed with a different SEED_ADMIN_EMAIL)
 ```
 
+### Automatic deploys (GitHub Actions)
+
+`.github/workflows/deploy.yml` runs on every push or merge to `main`:
+1. **Build and test** on GitHub (`npm ci`, `npm run build`, `npm test`). If this fails, nothing is deployed. Pull requests run this step only.
+2. **Deploy to VPS.** It connects over SSH and runs `deploy/deploy.sh` on the server, which:
+   - backs up the database to `/root/backups/pre-deploy-*.dump` (keeps the last 10)
+   - fast-forwards to `origin/main`
+   - runs `docker compose up -d --build` (migrations run first)
+   - waits for `/healthz`
+   - if the app doesn't come back healthy, **rolls the code back** to the previous version and marks the run as failed
+
+Watch runs under the repo's **Actions** tab. **Run workflow** there redeploys `main` by hand.
+
+**One-time setup** (on the VPS as root):
+```bash
+cd /opt/metabulk && git pull          # gets deploy/deploy.sh
+
+# A key used only by GitHub, restricted to running the deploy script
+ssh-keygen -t ed25519 -N "" -C github-deploy -f /root/.ssh/metabulk_deploy
+echo "command=\"/opt/metabulk/deploy/deploy.sh\",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty $(cat /root/.ssh/metabulk_deploy.pub)" >> /root/.ssh/authorized_keys
+chmod 600 /root/.ssh/authorized_keys
+
+cat /root/.ssh/metabulk_deploy        # private key  → secret VPS_SSH_KEY
+ssh-keyscan YOUR_VPS_IP 2>/dev/null   # host keys    → secret VPS_KNOWN_HOSTS
+```
+
+Then in GitHub → repo **Settings → Secrets and variables → Actions → New repository secret**:
+
+| Secret | Value |
+|---|---|
+| `VPS_HOST` | your VPS IP, e.g. `72.60.16.138` |
+| `VPS_USER` | `root` |
+| `VPS_SSH_KEY` | the full private key, including the `-----BEGIN/END…-----` lines |
+| `VPS_KNOWN_HOSTS` | the `ssh-keyscan` output, so GitHub only ever talks to your real server |
+| `VPS_PORT` | optional, only if SSH isn't on port 22 |
+
+The private key can only trigger a deploy: the `command=` restriction ignores anything else sent over that SSH connection. If it ever leaks, remove its line from `/root/.ssh/authorized_keys`.
+
+Don't edit files directly in `/opt/metabulk` on the server, except `.env`, which git ignores. Local edits make the fast-forward fail, which stops the deploy. Make changes through GitHub instead.
+
 **Backups.** The database and the media volume hold all state. Keep `.env`, especially `ENCRYPTION_KEY`, somewhere safe as well.
 
 ```bash
