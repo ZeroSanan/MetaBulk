@@ -6,3 +6,4 @@ data/
 apps/server/storage/
 .DS_Store
 coverage/
+*.tsbuildinfo
