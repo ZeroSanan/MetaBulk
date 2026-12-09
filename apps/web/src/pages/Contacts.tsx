@@ -50,7 +50,7 @@ export default function Contacts() {
       <div className="page-head">
         <h2>Contacts <span className="muted small">{contacts.data?.total ?? 0}</span></h2>
         <div className="input-row">
-          <button onClick={() => setImporting(true)}>Import CSV</button>
+          <button onClick={() => setImporting(true)}>Import contacts</button>
           <button className="primary" onClick={() => setEditing('new')}>+ Contact</button>
         </div>
       </div>
@@ -196,12 +196,12 @@ function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
     }
   };
   return (
-    <Modal title="Import contacts from CSV" onClose={onClose}>
+    <Modal title="Import contacts from CSV or Excel" onClose={onClose}>
       <p className="muted small">
-        Needs a header row with a phone column (<code>phone</code>, <code>mobile</code>, <code>number</code>…). Optional: <code>name</code>/<code>first_name</code>/<code>last_name</code>, <code>email</code>, <code>tags</code>, <code>opt_in</code> (yes/no).
+        The first row (first sheet for Excel) must be a header row with a phone column (<code>phone</code>, <code>mobile</code>, <code>number</code>…). Optional: <code>name</code>/<code>first_name</code>/<code>last_name</code>, <code>email</code>, <code>tags</code>, <code>opt_in</code> (yes/no).
         Any other column becomes a custom field you can use in campaign variables. Duplicates are merged by number; opted-out contacts stay opted out.
       </p>
-      <label>CSV file<input type="file" accept=".csv,text/csv" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
+      <label>CSV or Excel (.xlsx) file<input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
       <label>Add tags to all rows (comma separated)<input value={tags} onChange={(e) => setTags(e.target.value)} /></label>
       <label>
         Default opt-in status (when the row has no opt_in column)

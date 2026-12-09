@@ -1,6 +1,5 @@
 import type { FastifyInstance } from 'fastify';
 import { Prisma, type OptInStatus } from '@prisma/client';
-import { parse as parseCsv } from 'csv-parse/sync';
 import type { CountryCode } from 'libphonenumber-js';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
@@ -8,6 +7,7 @@ import { toE164 } from '../lib/phone.js';
 import { parse, HttpError, cleanQuery } from '../lib/http.js';
 import { requireAdmin } from '../plugins/auth.js';
 import { audit } from '../lib/audit.js';
+import { readContactRows } from '../lib/spreadsheet.js';
 
 const optIn = z.enum(['UNKNOWN', 'OPTED_IN', 'OPTED_OUT']);
 
@@ -18,8 +18,6 @@ const LAST_HEADERS = ['last_name', 'lastname', 'surname', 'family_name'];
 const EMAIL_HEADERS = ['email', 'e-mail', 'email_address'];
 const TAG_HEADERS = ['tags', 'tag', 'labels'];
 const OPTIN_HEADERS = ['opt_in', 'optin', 'opt_in_status', 'consent'];
-
-const normHeader = (h: string) => h.trim().toLowerCase().replace(/[\s-]+/g, '_');
 
 async function ensureTags(names: string[]): Promise<string[]> {
   const clean = [...new Set(names.map((n) => n.trim()).filter(Boolean))].slice(0, 50);
@@ -209,19 +207,22 @@ export default async function contactRoutes(app: FastifyInstance) {
   });
 
   /**
-   * CSV import. Columns are auto-detected (phone/name/email/tags/opt_in); every other column is stored
+   * CSV / Excel (.xlsx) import. Columns are auto-detected (phone/name/email/tags/opt_in); every other column is stored
    * as a custom field usable in campaign variables. Contacts are deduplicated by E.164 number.
    * An import never overrides an existing OPTED_OUT status.
    */
   app.post('/api/contacts/import', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
     const parts = req.parts({ limits: { fileSize: 20 * 1024 * 1024, files: 1 } });
     const opts: Record<string, string> = {};
-    let csv: Buffer | null = null;
+    let file: Buffer | null = null;
+    let filename = '';
     for await (const part of parts) {
-      if (part.type === 'file') csv = await part.toBuffer();
-      else opts[part.fieldname] = String(part.value);
+      if (part.type === 'file') {
+        file = await part.toBuffer();
+        filename = part.filename ?? '';
+      } else opts[part.fieldname] = String(part.value);
     }
-    if (!csv) throw new HttpError(400, 'Upload a CSV file');
+    if (!file) throw new HttpError(400, 'Upload a CSV or Excel (.xlsx) file');
     const o = parse(
       z.object({
         tags: z.string().optional(),
@@ -233,13 +234,8 @@ export default async function contactRoutes(app: FastifyInstance) {
       opts,
     );
 
-    let rows: Record<string, string>[];
-    try {
-      rows = parseCsv(csv, { columns: (h: string[]) => h.map(normHeader), skip_empty_lines: true, trim: true, bom: true, relax_column_count: true });
-    } catch (err) {
-      throw new HttpError(400, `Could not parse CSV: ${(err as Error).message}`);
-    }
-    if (!rows.length) throw new HttpError(400, 'CSV is empty');
+    const rows = await readContactRows(file, filename);
+    if (!rows.length) throw new HttpError(400, 'The file has no data rows');
     if (rows.length > 200_000) throw new HttpError(400, 'Max 200,000 rows per import');
     const headers = Object.keys(rows[0]);
     const find = (cands: string[]) => headers.find((h) => cands.includes(h));
@@ -254,7 +250,7 @@ export default async function contactRoutes(app: FastifyInstance) {
     const known = new Set([phoneCol, nameCol, emailCol, tagCol, optCol].filter(Boolean) as string[]);
 
     const globalTagIds = await ensureTags((o.tags ?? '').split(','));
-    const source = o.optInSource || `csv import ${new Date().toISOString().slice(0, 10)}`;
+    const source = o.optInSource || `file import ${new Date().toISOString().slice(0, 10)}`;
     const country = (o.defaultCountry || undefined) as CountryCode | undefined;
 
     const invalid: { row: number; value: string }[] = [];

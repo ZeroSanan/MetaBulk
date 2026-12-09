@@ -133,3 +133,30 @@ test('campaign audience always requires opt-in', () => {
   assert.deepEqual(w.AND[0], { optInStatus: 'OPTED_IN' });
   assert.equal(w.AND.length, 4);
 });
+
+test('contact import reads CSV (comma or semicolon) and Excel .xlsx', async () => {
+  const ExcelJS = (await import('exceljs')).default;
+  const { readContactRows, detectKind } = await import('../src/lib/spreadsheet.js');
+
+  const csv = await readContactRows(Buffer.from('Phone,Full Name\n+905321234567,Ada\n'), 'a.csv');
+  assert.deepEqual(csv, [{ phone: '+905321234567', full_name: 'Ada' }]);
+  const semi = await readContactRows(Buffer.from('Phone;Name\n905321234567;Ada, Jr\n'), 'a.csv');
+  assert.deepEqual(semi, [{ phone: '905321234567', name: 'Ada, Jr' }]);
+
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Contacts');
+  ws.addRow(['Phone Number', 'Name', 'Name', 'Joined']);
+  ws.addRow([905321234567, { richText: [{ text: 'Ada ' }, { text: 'L' }] }, 'dup', new Date('2026-01-02')]);
+  ws.addRow([]);
+  ws.addRow(['+44 7700 900123', 'Bob']);
+  const xlsx = Buffer.from(await wb.xlsx.writeBuffer());
+  assert.equal(detectKind(xlsx, 'contacts.xlsx'), 'xlsx');
+  assert.deepEqual(await readContactRows(xlsx, 'contacts.xlsx'), [
+    { phone_number: '905321234567', name: 'Ada L', name_2: 'dup', joined: '2026-01-02' },
+    { phone_number: '+44 7700 900123', name: 'Bob', name_2: '', joined: '' },
+  ]);
+
+  const xls = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]);
+  await assert.rejects(readContactRows(xls, 'old.xls'), /\.xls\) files are not supported/);
+  await assert.rejects(readContactRows(Buffer.from([1, 0, 2, 3]), 'x.pdf'), /Unsupported file type/);
+});

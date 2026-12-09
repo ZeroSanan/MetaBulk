@@ -4,7 +4,7 @@ A self-hosted WhatsApp **shared inbox and bulk messaging** app built on Meta's o
 
 - **Inbox:** a chat UI like WhatsApp Web, with live updates (SSE). You can filter by sender number, see unread counts, assign chats to agents, and send text, images, documents and audio. Replies always go from the number the customer wrote to. The composer enforces the 24-hour window and forces a template once it closes.
 - **Campaigns:** pick a sender number, an approved template and an audience (tags). Map template variables to contact fields, then send now or schedule. Each number has its own throttled queue matched to its tier. Errors are retried, you get a cost estimate first, and live sent/delivered/read/failed stats come from webhook statuses.
-- **Contacts:** CSV import with E.164 dedupe, tags, custom fields, and opt-in status with its source. A STOP / UNSUBSCRIBE reply opts the contact out automatically. Meta error 131050 ("user stopped marketing") does the same.
+- **Contacts:** CSV or Excel (.xlsx) import with E.164 dedupe, tags, custom fields, and opt-in status with its source. A STOP / UNSUBSCRIBE reply opts the contact out automatically. Meta error 131050 ("user stopped marketing") does the same.
 - **Templates:** sync from the Graph API, view category and status, and preview with variables.
 - **Webhook:** the `GET` verify handshake, `X-Hub-Signature-256` validation over the raw body, and duplicate-safe storage of messages and statuses.
 - **Security:** argon2id passwords, server-side sessions in HttpOnly cookies, CSRF tokens, Redis-backed rate limits, account lockout and audit logs. The Meta token and app secret are encrypted at rest (AES-256-GCM) and never sent to the browser.
@@ -182,7 +182,7 @@ Every `POST /webhook` is checked against `X-Hub-Signature-256` (HMAC-SHA256 of t
 - The server always sends replies from the conversation's own number. The browser can't choose a different one.
 
 **Contacts**
-- **Import CSV:** the file needs a header with a phone column (`phone`, `mobile`, `number`, `whatsapp`…). Optional columns are `name` / `first_name` / `last_name`, `email`, `tags` (comma-separated) and `opt_in` (yes/no). Every other column becomes a custom field you can use in campaign variables. Numbers are normalized to E.164 (set a default country for local-format numbers) and deduplicated. **An import never overrides an opt-out.**
+- **Import contacts (CSV or Excel .xlsx):** the first row (first sheet in Excel) must be a header with a phone column (`phone`, `mobile`, `number`, `whatsapp`…). Optional columns are `name` / `first_name` / `last_name`, `email`, `tags` (comma-separated) and `opt_in` (yes/no). Every other column becomes a custom field you can use in campaign variables. Numbers are normalized to E.164 (set a default country for local-format numbers) and deduplicated. **An import never overrides an opt-out.**
 - **Opt-in rules:** campaigns only go to contacts marked **Opted in**. Record the source (e.g. "checkout checkbox 2026-05"). These replies opt a contact out: `STOP`, `UNSUBSCRIBE`, `STOP PROMOTIONS`, `CANCEL`, `END`, `QUIT`, `OPT OUT`, `REMOVE`. A `START` reply opts them back in.
 
 **Campaigns** (New campaign wizard)
